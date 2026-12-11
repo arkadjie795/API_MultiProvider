@@ -1,0 +1,21 @@
+# Konfigurasi rahasia (jangan pernah di-commit)
+config.json
+.env
+
+# Virtual environment
+.venv/
+venv/
+env/
+
+# Python cache / compiled
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Log lokal
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db

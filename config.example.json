@@ -1,0 +1,353 @@
+{
+  "host": "127.0.0.1",
+  "port": 3001,
+  "gateway_api_key": "change-me-local-gateway-key",
+  "multi_provider_enabled": true,
+  "history_trimmer": {
+    "enabled": true,
+    "keep_recent_turns": 2,
+    "protected_tool_chars": 12000,
+    "soft_trim_min_chars": 2200,
+    "soft_trim_head_chars": 900,
+    "soft_trim_tail_chars": 900,
+    "hard_clear_total_chars_threshold": 56000
+  },
+  "failover_on": [
+    401,
+    402,
+    403,
+    408,
+    429,
+    500,
+    502,
+    503,
+    504
+  ],
+  "max_retries_per_provider": 0,
+  "provider_cooldown_minutes": 5,
+  "key_cooldown_minutes": 5,
+  "providers": [
+    {
+      "name": "openrouter",
+      "enabled": true,
+      "priority": 1,
+      "base_url": "https://openrouter.ai/api/v1",
+      "compatible": "openai",
+      "api_keys": [],
+      "models": [
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "nvidia/nemotron-3.5-lightning:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+        "~recursive/flint-latest:free",
+        "liquid/lfm-3-1.7b:free",
+        "openrouter/free"
+      ],
+      "key_index": 0
+    },
+    {
+      "name": "groq",
+      "enabled": true,
+      "priority": 2,
+      "base_url": "https://api.groq.com/openai/v1",
+      "compatible": "openai",
+      "api_keys": [],
+      "models": [
+        "openai/gpt-oss-120b",
+        "qwen/qwen3.8-27b",
+        "openai/gpt-oss-20b"
+      ],
+      "key_index": 0
+    },
+    {
+      "name": "nvidia",
+      "enabled": true,
+      "priority": 4,
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "compatible": "openai",
+      "api_keys": [],
+      "models": [
+        "nvidia/nemotron-3-ultra-550b-a55b:free"
+      ],
+      "key_index": 0
+    },
+    {
+      "name": "github",
+      "enabled": true,
+      "priority": 5,
+      "base_url": "https://models.inference.ai.azure.com",
+      "compatible": "openai",
+      "api_keys": [],
+      "models": [
+        "gpt-4o",
+        "meta-llama-3-8b-instruct"
+      ],
+      "key_index": 0
+    },
+    {
+      "name": "google",
+      "enabled": true,
+      "priority": 5,
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "compatible": "google",
+      "api_keys": [],
+      "models": [
+        "gemini-4-hydrogen",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3-flash-preview",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3.1-flash-lite-preview",
+        "gemini-flash-lite-latest",
+        "gemma-4-26b-a4b-it",
+        "gemini-robotics-er-2-preview"
+      ],
+      "key_index": 0
+    }
+  ],
+  "cascade_routes": {
+    "coding-berat": [
+      {
+        "provider": "google",
+        "model": "gemini-4-hydrogen"
+      },
+      {
+        "provider": "openrouter",
+        "model": "nvidia/nemotron-3-ultra-550b-a55b:free"
+      },
+      {
+        "provider": "google",
+        "model": "gemini-3.6-flash"
+      },
+      {
+        "provider": "groq",
+        "model": "openai/gpt-oss-120b"
+      },
+      {
+        "provider": "openrouter",
+        "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+      },
+      {
+        "provider": "openrouter",
+        "model": "openrouter/free"
+      }
+    ],
+    "hemat": [
+      {
+        "provider": "openrouter",
+        "model": "nvidia/nemotron-3.5-lightning:free"
+      },
+      {
+        "provider": "google",
+        "model": "gemini-3.5-flash-lite"
+      },
+      {
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b"
+      },
+      {
+        "provider": "openrouter",
+        "model": "liquid/lfm-3-1.7b:free"
+      },
+      {
+        "provider": "openrouter",
+        "model": "openrouter/free"
+      }
+    ],
+    "auto-coding": [
+      {
+        "provider": "openrouter",
+        "model": "nvidia/nemotron-3-ultra-550b-a55b:free"
+      },
+      {
+        "provider": "google",
+        "model": "gemini-3.6-flash"
+      },
+      {
+        "provider": "openrouter",
+        "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+      },
+      {
+        "provider": "google",
+        "model": "gemini-3.5-flash"
+      },
+      {
+        "provider": "groq",
+        "model": "openai/gpt-oss-120b"
+      },
+      {
+        "provider": "groq",
+        "model": "qwen/qwen3.8-27b"
+      },
+      {
+        "provider": "google",
+        "model": "gemini-3.5-flash-lite"
+      },
+      {
+        "provider": "openrouter",
+        "model": "openrouter/free"
+      }
+    ],
+    "auto-hemat": [
+      {
+        "provider": "openrouter",
+        "model": "nvidia/nemotron-3.5-lightning:free"
+      },
+      {
+        "provider": "google",
+        "model": "gemini-3.5-flash-lite"
+      },
+      {
+        "provider": "google",
+        "model": "gemini-flash-lite-latest"
+      },
+      {
+        "provider": "openrouter",
+        "model": "liquid/lfm-3-1.7b:free"
+      },
+      {
+        "provider": "groq",
+        "model": "qwen/qwen3.8-27b"
+      },
+      {
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b"
+      },
+      {
+        "provider": "openrouter",
+        "model": "openrouter/free"
+      }
+    ]
+  },
+  "model_aliases": {
+    "gpt-4o": "auto-coding",
+    "hemat-model": "auto-hemat",
+    "model-cepat": "openai/gpt-oss-20b",
+    "model-biasa": "qwen/qwen3.8-27b",
+    "model-coding": "auto-coding",
+    "model-cerita": "gemini-3.5-flash",
+    "model-max": "coding-berat"
+  },
+  "model_registry": {
+    "gemini-4-hydrogen": {
+      "provider": "google",
+      "class": "high",
+      "use_cases": [
+        "coding berat",
+        "reasoning",
+        "arsitektur sistem"
+      ]
+    },
+    "gemini-3.6-flash": {
+      "provider": "google",
+      "class": "medium",
+      "use_cases": [
+        "coding cepat",
+        "multimodal",
+        "agentic"
+      ]
+    },
+    "gemini-3.5-flash": {
+      "provider": "google",
+      "class": "medium",
+      "use_cases": [
+        "cerita panjang",
+        "multimodal",
+        "coding menengah"
+      ]
+    },
+    "gemini-3.5-flash-lite": {
+      "provider": "google",
+      "class": "low",
+      "use_cases": [
+        "hemat",
+        "ringkasan",
+        "cepat"
+      ]
+    },
+    "openai/gpt-oss-120b": {
+      "provider": "groq",
+      "class": "high",
+      "use_cases": [
+        "coding berat",
+        "tool calling",
+        "reasoning"
+      ]
+    },
+    "qwen/qwen3.8-27b": {
+      "provider": "groq",
+      "class": "medium",
+      "use_cases": [
+        "coding cepat",
+        "tool calling",
+        "analisis"
+      ]
+    },
+    "openai/gpt-oss-20b": {
+      "provider": "groq",
+      "class": "low",
+      "use_cases": [
+        "hemat",
+        "cepat",
+        "tool calling"
+      ]
+    },
+    "nvidia/nemotron-3-ultra-550b-a55b:free": {
+      "provider": "openrouter",
+      "class": "high",
+      "use_cases": [
+        "coding berat",
+        "reasoning kompleks"
+      ]
+    },
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": {
+      "provider": "openrouter",
+      "class": "medium",
+      "use_cases": [
+        "reasoning",
+        "coding menengah"
+      ]
+    },
+    "nvidia/nemotron-3.5-lightning:free": {
+      "provider": "openrouter",
+      "class": "low",
+      "use_cases": [
+        "hemat",
+        "cepat"
+      ]
+    },
+    "openrouter/free": {
+      "provider": "openrouter",
+      "class": "low",
+      "use_cases": [
+        "umum",
+        "fallback gratis"
+      ]
+    }
+  },
+  "gateway_keys": [],
+  "openrouter_keys": [],
+  "models": [
+    "gemini-4-hydrogen",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3-flash-preview",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-flash-lite-latest",
+    "gemma-4-26b-a4b-it",
+    "gemini-robotics-er-2-preview",
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "~recursive/flint-latest:free",
+    "liquid/lfm-3-1.7b:free",
+    "openrouter/free"
+  ]
+}
