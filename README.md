@@ -1,12 +1,12 @@
 # API_MultiProvider
 
-Gateway AI multi-provider dengan failover otomatis (OpenRouter, Groq, Google Gemini, NVIDIA, GitHub Models), endpoint kompatibel OpenAI di `http://127.0.0.1:3001/v1`, serta dashboard admin web. Siap dihubungkan ke Cline.
+Gateway AI multi-provider dengan failover otomatis (OpenRouter, Groq, Google Gemini, NVIDIA, GitHub Models), endpoint kompatibel OpenAI di `http://127.0.0.1:38123/v1`, serta dashboard admin web. Siap dihubungkan ke Cline.
 
 ## Fitur
 - Failover otomatis antar provider & kunci API saat kuota/habis atau error
 - Cascade routes (waterfall model) dan model aliases
 - History trimmer untuk menghemat konteks/token
-- Dashboard admin (`http://127.0.0.1:3001/`) untuk mengelola kunci, provider, model, alias
+- Dashboard admin (`http://127.0.0.1:38123/`) untuk mengelola kunci, provider, model, alias
 - Endpoint OpenAI compatible: `/v1/chat/completions`, `/v1/models`
 
 ## 1. Prasyarat
@@ -57,14 +57,14 @@ ATAU secara manual:
 ```
 
 Server akan berjalan di:
-- Dashboard: `http://127.0.0.1:3001/`
-- API: `http://127.0.0.1:3001/v1`
+- Dashboard: `http://127.0.0.1:38123/`
+- API: `http://127.0.0.1:38123/v1`
 
 ## 5. Hubungkan ke Cline
 
 Di Cline, tambahkan/pilih provider **OpenAI Compatible** (custom endpoint):
 
-- **Base URL:** `http://127.0.0.1:3001/v1`
+- **Base URL:** `http://127.0.0.1:38123/v1`
 - **API Key:** isi dengan nilai `gateway_api_key` dari `config.json` (default contoh: `change-me-local-gateway-key`)
 - **Model:** pilih salah satu model yang muncul dari `/v1/models` atau gunakan alias (contoh `gpt-4o`, `model-cepat`, `coding-berat`)
 

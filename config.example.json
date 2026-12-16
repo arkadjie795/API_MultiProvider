@@ -1,6 +1,6 @@
 {
   "host": "127.0.0.1",
-  "port": 3001,
+  "port": 38123,
   "gateway_api_key": "change-me-local-gateway-key",
   "multi_provider_enabled": true,
   "history_trimmer": {

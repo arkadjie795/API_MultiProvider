@@ -49,7 +49,7 @@ def load_config() -> Dict[str, Any]:
     if not CONFIG_PATH.exists():
         return {
             "host": "127.0.0.1",
-            "port": 3001,
+            "port": 38123,
             "gateway_api_key": "",
             "gateway_keys": [],
             "openrouter_keys": [],
@@ -220,7 +220,7 @@ class OpenAICompatibleProvider(BaseProvider):
         headers = {
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
-            "HTTP-Referer": "http://localhost:3001",
+            "HTTP-Referer": "http://localhost:38123",
             "X-Title": "Local AI Gateway",
         }
         return url, headers, body
@@ -588,7 +588,7 @@ async def test_single_key(provider_name: str, base_url: str, compatible: str, ap
             headers = {
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
-                "HTTP-Referer": "http://localhost:3001",
+                "HTTP-Referer": "http://localhost:38123",
                 "X-Title": "Local AI Gateway",
             }
             json_body = {
@@ -776,7 +776,7 @@ async def chat_completions_legacy(request: Request):
         headers = {
             "Authorization": f"Bearer {entry['key']}",
             "Content-Type": "application/json",
-            "HTTP-Referer": "http://localhost:3001",
+            "HTTP-Referer": "http://localhost:38123",
             "X-Title": "Local AI Gateway",
         }
         started = time.perf_counter()
@@ -1086,7 +1086,7 @@ async def admin_state():
         })
 
     return {
-        "base_url": f"http://localhost:{cfg.get('port', 3001)}/v1",
+        "base_url": f"http://localhost:{cfg.get('port', 38123)}/v1",
         "multi_provider_enabled": bool(cfg.get("multi_provider_enabled", False)),
         "gateway_keys": gw_keys,
         "providers": providers_state,
@@ -1291,7 +1291,7 @@ async def admin_test_models(request: Request):
             headers = {
                 "Authorization": f"Bearer {entry['key']}",
                 "Content-Type": "application/json",
-                "HTTP-Referer": "http://localhost:3001",
+                "HTTP-Referer": "http://localhost:38123",
                 "X-Title": "Local AI Gateway Test",
             }
             payload = {"model": model_id, "messages": [{"role": "user", "content": "Reply with OK"}], "max_tokens": 16}
@@ -1995,4 +1995,4 @@ async def dashboard():
 
 if __name__ == "__main__":
     cfg = load_config()
-    uvicorn.run(app, host=cfg.get("host", "127.0.0.1"), port=int(cfg.get("port", 3001)), log_level="warning")
+    uvicorn.run(app, host=cfg.get("host", "127.0.0.1"), port=int(cfg.get("port", 38123)), log_level="warning")
