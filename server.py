@@ -199,8 +199,16 @@ class BaseProvider:
         return resp.json()
 
     async def stream_openai_chunks(self, resp: httpx.Response, model: str = "") -> AsyncIterator[bytes]:
-        async for chunk in resp.aiter_bytes():
-            yield chunk
+        try:
+            async for chunk in resp.aiter_bytes():
+                yield chunk
+        except (httpx.ReadTimeout, httpx.HTTPError) as exc:
+            # Kirim SSE error agar client tidak hang, lalu tutup stream dengan rapi
+            error_payload = json.dumps(
+                {"error": {"message": f"Upstream read timeout: {str(exc)[:200]}", "type": "upstream_timeout"}}
+            )
+            yield f"data: {error_payload}\n\n".encode("utf-8")
+            yield b"data: [DONE]\n\n"
 
     def is_quota_exhausted(self, resp: httpx.Response) -> bool:
         if resp.status_code in RETRYABLE_STATUSES:
@@ -368,51 +376,57 @@ class GoogleProvider(BaseProvider):
         has_tool_call = False
         tc_index = 0
 
-        async for line in resp.aiter_lines():
-            if not line or not line.startswith("data:"):
-                continue
-            raw = line[5:].strip()
-            if not raw or raw == "[DONE]":
-                continue
-            try:
-                data = json.loads(raw)
-            except Exception:
-                continue
+        try:
+            async for line in resp.aiter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                raw = line[5:].strip()
+                if not raw or raw == "[DONE]":
+                    continue
+                try:
+                    data = json.loads(raw)
+                except Exception:
+                    continue
 
-            candidates = data.get("candidates") or []
-            if not candidates:
-                continue
-            cand = candidates[0]
-            parts = cand.get("content", {}).get("parts", [])
-            for p in parts:
-                delta: Dict[str, Any] = {}
-                if not sent_role:
-                    delta["role"] = "assistant"
-                    sent_role = True
-                if "text" in p and p["text"]:
-                    delta["content"] = p["text"]
-                if "functionCall" in p:
-                    fc = p["functionCall"]
-                    has_tool_call = True
-                    delta["tool_calls"] = [{
-                        "index": tc_index,
-                        "id": f"call_{int(time.time() * 1000)}_{tc_index}",
-                        "type": "function",
-                        "function": {
-                            "name": fc.get("name", ""),
-                            "arguments": json.dumps(fc.get("args", {}), ensure_ascii=False),
-                        },
-                    }]
-                    tc_index += 1
-                if delta:
-                    chunk = {
-                        "id": stream_id,
-                        "object": "chat.completion.chunk",
-                        "created": created,
-                        "model": model or "gemini",
-                        "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
-                    }
-                    yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode("utf-8")
+                candidates = data.get("candidates") or []
+                if not candidates:
+                    continue
+                cand = candidates[0]
+                parts = cand.get("content", {}).get("parts", [])
+                for p in parts:
+                    delta: Dict[str, Any] = {}
+                    if not sent_role:
+                        delta["role"] = "assistant"
+                        sent_role = True
+                    if "text" in p and p["text"]:
+                        delta["content"] = p["text"]
+                    if "functionCall" in p:
+                        fc = p["functionCall"]
+                        has_tool_call = True
+                        delta["tool_calls"] = [{
+                            "index": tc_index,
+                            "id": f"call_{int(time.time() * 1000)}_{tc_index}",
+                            "type": "function",
+                            "function": {
+                                "name": fc.get("name", ""),
+                                "arguments": json.dumps(fc.get("args", {}), ensure_ascii=False),
+                            },
+                        }]
+                        tc_index += 1
+                    if delta:
+                        chunk = {
+                            "id": stream_id,
+                            "object": "chat.completion.chunk",
+                            "created": created,
+                            "model": model or "gemini",
+                            "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
+                        }
+                        yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode("utf-8")
+        except (httpx.ReadTimeout, httpx.HTTPError) as exc:
+            error_payload = json.dumps(
+                {"error": {"message": f"Upstream read timeout: {str(exc)[:200]}", "type": "upstream_timeout"}}
+            )
+            yield f"data: {error_payload}\n\n".encode("utf-8")
 
         final_chunk = {
             "id": stream_id,
@@ -782,7 +796,7 @@ async def chat_completions_legacy(request: Request):
         started = time.perf_counter()
 
         if is_stream:
-            client = httpx.AsyncClient(timeout=120.0)
+            client = httpx.AsyncClient(timeout=httpx.Timeout(connect=30.0, read=300.0, write=30.0, pool=30.0))
             req = client.build_request("POST", f"https://openrouter.ai/api/v1/chat/completions", headers=headers, json=body)
             try:
                 resp = await client.send(req, stream=True)
@@ -810,6 +824,12 @@ async def chat_completions_legacy(request: Request):
                 try:
                     async for chunk in r.aiter_bytes():
                         yield chunk
+                except (httpx.ReadTimeout, httpx.HTTPError) as exc:
+                    error_payload = json.dumps(
+                        {"error": {"message": f"Upstream read timeout: {str(exc)[:200]}", "type": "upstream_timeout"}}
+                    )
+                    yield f"data: {error_payload}\n\n".encode("utf-8")
+                    yield b"data: [DONE]\n\n"
                 finally:
                     await r.aclose()
                     await c.aclose()
@@ -939,7 +959,7 @@ async def chat_completions_multi(request: Request):
             started = time.perf_counter()
 
             if is_stream:
-                client = httpx.AsyncClient(timeout=120.0)
+                client = httpx.AsyncClient(timeout=httpx.Timeout(connect=30.0, read=300.0, write=30.0, pool=30.0))
                 req = client.build_request("POST", url, headers=headers, json=json_body)
                 try:
                     resp = await client.send(req, stream=True)
@@ -993,6 +1013,12 @@ async def chat_completions_multi(request: Request):
                     try:
                         async for chunk in p.stream_openai_chunks(r, m):
                             yield chunk
+                    except (httpx.ReadTimeout, httpx.HTTPError) as exc:
+                        error_payload = json.dumps(
+                            {"error": {"message": f"Upstream read timeout: {str(exc)[:200]}", "type": "upstream_timeout"}}
+                        )
+                        yield f"data: {error_payload}\n\n".encode("utf-8")
+                        yield b"data: [DONE]\n\n"
                     finally:
                         await r.aclose()
                         await c.aclose()
