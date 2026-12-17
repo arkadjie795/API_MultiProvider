@@ -540,7 +540,7 @@ async def fetch_available_models(provider_name: str, base_url: str, compatible: 
                 "Content-Type": "application/json",
             }
 
-        async with httpx.AsyncClient(timeout=20.0) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(connect=30.0, read=None, write=60.0, pool=None)) as client:
             resp = await client.get(url, headers=headers)
 
         if not resp.is_success:
@@ -612,7 +612,7 @@ async def test_single_key(provider_name: str, base_url: str, compatible: str, ap
             }
 
         try:
-            async with httpx.AsyncClient(timeout=25.0) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(connect=30.0, read=None, write=60.0, pool=None)) as client:
                 resp = await client.post(url, headers=headers, json=json_body)
             latency = int((time.perf_counter() - started) * 1000)
 
@@ -796,7 +796,7 @@ async def chat_completions_legacy(request: Request):
         started = time.perf_counter()
 
         if is_stream:
-            client = httpx.AsyncClient(timeout=httpx.Timeout(connect=30.0, read=300.0, write=30.0, pool=30.0))
+            client = httpx.AsyncClient(timeout=httpx.Timeout(connect=30.0, read=None, write=60.0, pool=None))
             req = client.build_request("POST", f"https://openrouter.ai/api/v1/chat/completions", headers=headers, json=body)
             try:
                 resp = await client.send(req, stream=True)
@@ -821,26 +821,72 @@ async def chat_completions_legacy(request: Request):
             add_log(req_model, target_model, key_name, resp.status_code, latency, "stream")
 
             async def stream_gen(r=resp, c=client):
-                try:
-                    aiter = r.aiter_bytes().__aiter__()
-                    while True:
+                queue = asyncio.Queue()
+                stop_event = asyncio.Event()
+
+                async def heartbeat():
+                    while not stop_event.is_set():
                         try:
-                            chunk = await asyncio.wait_for(aiter.__anext__(), timeout=25.0)
-                            yield chunk
-                        except StopAsyncIteration:
-                            break
+                            await asyncio.wait_for(stop_event.wait(), timeout=15.0)
                         except asyncio.TimeoutError:
-                            # SSE keep-alive: baris diawali ':' diabaikan oleh client, tapi tetap keep TCP alive
-                            yield b": keep-alive\n\n"
-                except (httpx.ReadTimeout, httpx.HTTPError) as exc:
-                    error_payload = json.dumps(
-                        {"error": {"message": f"Upstream read timeout: {str(exc)[:200]}", "type": "upstream_timeout"}}
-                    )
-                    yield f"data: {error_payload}\n\n".encode("utf-8")
-                    yield b"data: [DONE]\n\n"
+                            if not stop_event.is_set():
+                                await queue.put(b": keep-alive\n\n")
+
+                async def upstream_reader():
+                    try:
+                        async for chunk in r.aiter_bytes():
+                            await queue.put(chunk)
+                    except (httpx.TimeoutException, httpx.RemoteProtocolError, httpx.ReadTimeout, httpx.HTTPError) as exc:
+                        error_payload = json.dumps(
+                            {"error": {"message": f"Upstream error: {type(exc).__name__}: {str(exc)[:200]}", "type": "upstream_error"}}
+                        )
+                        await queue.put(f"data: {error_payload}\n\n".encode("utf-8"))
+                        await queue.put(b"data: [DONE]\n\n")
+                    except Exception as exc:
+                        error_payload = json.dumps(
+                            {"error": {"message": f"Upstream error: {str(exc)[:200]}", "type": "upstream_error"}}
+                        )
+                        await queue.put(f"data: {error_payload}\n\n".encode("utf-8"))
+                        await queue.put(b"data: [DONE]\n\n")
+                    finally:
+                        await queue.put(None)
+
+                reader_task = asyncio.create_task(upstream_reader())
+                heartbeat_task = asyncio.create_task(heartbeat())
+
+                try:
+                    while True:
+                        item = await queue.get()
+                        if item is None:
+                            break
+                        yield item
+                except asyncio.CancelledError:
+                    stop_event.set()
+                    reader_task.cancel()
+                    heartbeat_task.cancel()
+                    try:
+                        await reader_task
+                    except asyncio.CancelledError:
+                        pass
+                    try:
+                        await heartbeat_task
+                    except asyncio.CancelledError:
+                        pass
+                    raise
                 finally:
-                    await r.aclose()
-                    await c.aclose()
+                    stop_event.set()
+                    if not reader_task.done():
+                        reader_task.cancel()
+                    if not heartbeat_task.done():
+                        heartbeat_task.cancel()
+                    try:
+                        await r.aclose()
+                    except Exception:
+                        pass
+                    try:
+                        await c.aclose()
+                    except Exception:
+                        pass
 
             return StreamingResponse(
                 stream_gen(),
@@ -849,7 +895,7 @@ async def chat_completions_legacy(request: Request):
             )
 
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(connect=30.0, read=300.0, write=30.0, pool=30.0)) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(connect=30.0, read=None, write=60.0, pool=None)) as client:
                 resp = await client.post(f"https://openrouter.ai/api/v1/chat/completions", headers=headers, json=body)
         except httpx.HTTPError as exc:
             latency = int((time.perf_counter() - started) * 1000)
@@ -967,7 +1013,7 @@ async def chat_completions_multi(request: Request):
             started = time.perf_counter()
 
             if is_stream:
-                client = httpx.AsyncClient(timeout=httpx.Timeout(connect=30.0, read=300.0, write=30.0, pool=30.0))
+                client = httpx.AsyncClient(timeout=httpx.Timeout(connect=30.0, read=None, write=60.0, pool=None))
                 req = client.build_request("POST", url, headers=headers, json=json_body)
                 try:
                     resp = await client.send(req, stream=True)
@@ -1018,25 +1064,72 @@ async def chat_completions_multi(request: Request):
                 add_log(req_model, step_model, provider.name, resp.status_code, latency, "ok (stream)")
 
                 async def stream_gen(p=provider, r=resp, c=client, m=step_model):
-                    try:
-                        aiter = p.stream_openai_chunks(r, m).__aiter__()
-                        while True:
+                    queue = asyncio.Queue()
+                    stop_event = asyncio.Event()
+
+                    async def heartbeat():
+                        while not stop_event.is_set():
                             try:
-                                chunk = await asyncio.wait_for(aiter.__anext__(), timeout=25.0)
-                                yield chunk
-                            except StopAsyncIteration:
-                                break
+                                await asyncio.wait_for(stop_event.wait(), timeout=15.0)
                             except asyncio.TimeoutError:
-                                yield b": keep-alive\n\n"
-                    except (httpx.ReadTimeout, httpx.HTTPError) as exc:
-                        error_payload = json.dumps(
-                            {"error": {"message": f"Upstream read timeout: {str(exc)[:200]}", "type": "upstream_timeout"}}
-                        )
-                        yield f"data: {error_payload}\n\n".encode("utf-8")
-                        yield b"data: [DONE]\n\n"
+                                if not stop_event.is_set():
+                                    await queue.put(b": keep-alive\n\n")
+
+                    async def upstream_reader():
+                        try:
+                            async for chunk in p.stream_openai_chunks(r, m):
+                                await queue.put(chunk)
+                        except (httpx.TimeoutException, httpx.RemoteProtocolError, httpx.ReadTimeout, httpx.HTTPError) as exc:
+                            error_payload = json.dumps(
+                                {"error": {"message": f"Upstream error: {type(exc).__name__}: {str(exc)[:200]}", "type": "upstream_error"}}
+                            )
+                            await queue.put(f"data: {error_payload}\n\n".encode("utf-8"))
+                            await queue.put(b"data: [DONE]\n\n")
+                        except Exception as exc:
+                            error_payload = json.dumps(
+                                {"error": {"message": f"Upstream error: {str(exc)[:200]}", "type": "upstream_error"}}
+                            )
+                            await queue.put(f"data: {error_payload}\n\n".encode("utf-8"))
+                            await queue.put(b"data: [DONE]\n\n")
+                        finally:
+                            await queue.put(None)
+
+                    reader_task = asyncio.create_task(upstream_reader())
+                    heartbeat_task = asyncio.create_task(heartbeat())
+
+                    try:
+                        while True:
+                            item = await queue.get()
+                            if item is None:
+                                break
+                            yield item
+                    except asyncio.CancelledError:
+                        stop_event.set()
+                        reader_task.cancel()
+                        heartbeat_task.cancel()
+                        try:
+                            await reader_task
+                        except asyncio.CancelledError:
+                            pass
+                        try:
+                            await heartbeat_task
+                        except asyncio.CancelledError:
+                            pass
+                        raise
                     finally:
-                        await r.aclose()
-                        await c.aclose()
+                        stop_event.set()
+                        if not reader_task.done():
+                            reader_task.cancel()
+                        if not heartbeat_task.done():
+                            heartbeat_task.cancel()
+                        try:
+                            await r.aclose()
+                        except Exception:
+                            pass
+                        try:
+                            await c.aclose()
+                        except Exception:
+                            pass
 
                 return StreamingResponse(
                     stream_gen(),
@@ -1046,7 +1139,7 @@ async def chat_completions_multi(request: Request):
 
             # Non-streaming path
             try:
-                async with httpx.AsyncClient(timeout=120.0) as client:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(connect=30.0, read=None, write=60.0, pool=None)) as client:
                     resp = await client.post(url, headers=headers, json=json_body)
             except httpx.HTTPError as exc:
                 latency = int((time.perf_counter() - started) * 1000)
@@ -1226,7 +1319,7 @@ async def admin_toggle_multi_provider(request: Request):
 
 @app.post("/api/admin/sync-free-models")
 async def admin_sync_free_models():
-    async with httpx.AsyncClient(timeout=20.0) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(connect=30.0, read=None, write=60.0, pool=None)) as client:
         resp = await client.get("https://openrouter.ai/api/v1/models")
     if not resp.is_success:
         raise HTTPException(status_code=resp.status_code, detail="Failed to fetch OpenRouter model catalog")
@@ -1252,7 +1345,7 @@ async def admin_sync_all_models():
     all_working: List[str] = []
     report: Dict[str, Any] = {}
 
-    async with httpx.AsyncClient(timeout=20.0) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(connect=30.0, read=None, write=60.0, pool=None)) as client:
         for p in cfg.get("providers", []):
             if not p.get("enabled") or not p.get("api_keys"):
                 continue
@@ -1358,7 +1451,7 @@ async def admin_test_models(request: Request):
                 return {"key": entry.get("name", "key"), "model": model_id, "ok": False, "status": 0,
                         "latency_ms": latency, "detail": str(exc)[:120]}
 
-    async with httpx.AsyncClient(timeout=25.0) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(connect=30.0, read=None, write=60.0, pool=None)) as client:
         tasks = [probe(client, entry, m) for m in models for entry in keys]
         results = await asyncio.gather(*tasks)
 
@@ -2036,4 +2129,4 @@ async def dashboard():
 
 if __name__ == "__main__":
     cfg = load_config()
-    uvicorn.run(app, host=cfg.get("host", "127.0.0.1"), port=int(cfg.get("port", 38123)), log_level="warning", timeout_keep_alive=600)
+    uvicorn.run(app, host=cfg.get("host", "127.0.0.1"), port=int(cfg.get("port", 38123)), log_level="warning", timeout_keep_alive=3600, timeout_graceful_shutdown=30)
