@@ -34,6 +34,60 @@ _rr_index = 0
 _recent_logs: deque[dict[str, Any]] = deque(maxlen=200)
 _provider_cooldowns: Dict[str, float] = {}
 _key_cooldowns: Dict[str, float] = {}
+_total_tokens_used: int = 0
+
+def extract_usage_tokens(data: Any) -> int:
+    """Ekstrak total token dari response usage (OpenAI / OpenRouter / Google format)."""
+    if not isinstance(data, dict):
+        return 0
+    usage = data.get("usage") or data.get("usageMetadata") or {}
+    if isinstance(usage, dict):
+        total = usage.get("total_tokens")
+        if total is not None:
+            try:
+                return int(total)
+            except (TypeError, ValueError):
+                pass
+        prompt = usage.get("prompt_tokens", 0) or 0
+        completion = usage.get("completion_tokens", 0) or 0
+        try:
+            return int(prompt) + int(completion)
+        except (TypeError, ValueError):
+            return 0
+    return 0
+
+
+def process_chunk_tokens(chunk: bytes) -> None:
+    """Coba extract token dari SSE chunk bytes dan tambah ke total global."""
+    global _total_tokens_used
+    try:
+        text = chunk.decode("utf-8", errors="replace")
+        for line in text.splitlines():
+            if line.startswith("data: "):
+                payload = line[6:].strip()
+                if payload and payload != "[DONE]":
+                    try:
+                        j = json.loads(payload)
+                    except Exception:
+                        continue
+                    u = j.get("usage") or {}
+                    if isinstance(u, dict):
+                        total = u.get("total_tokens")
+                        if total is not None:
+                            try:
+                                _total_tokens_used += int(total)
+                            except (TypeError, ValueError):
+                                pass
+                        else:
+                            p = u.get("prompt_tokens", 0) or 0
+                            c = u.get("completion_tokens", 0) or 0
+                            try:
+                                _total_tokens_used += int(p) + int(c)
+                            except (TypeError, ValueError):
+                                pass
+    except Exception:
+        pass
+
 
 app = FastAPI(title="Multi-Provider AI Gateway", version="2.2.0")
 
@@ -835,6 +889,7 @@ async def chat_completions_legacy(request: Request):
                 async def upstream_reader():
                     try:
                         async for chunk in r.aiter_bytes():
+                            process_chunk_tokens(chunk)
                             await queue.put(chunk)
                     except (httpx.TimeoutException, httpx.RemoteProtocolError, httpx.ReadTimeout, httpx.HTTPError) as exc:
                         error_payload = json.dumps(
@@ -911,7 +966,13 @@ async def chat_completions_legacy(request: Request):
             continue
 
         add_log(req_model, target_model, key_name, resp.status_code, latency, "ok" if resp.is_success else "error")
-        return JSONResponse(content=resp.json(), status_code=resp.status_code)
+        try:
+            _resp_data = resp.json()
+            global _total_tokens_used
+            _total_tokens_used += extract_usage_tokens(_resp_data)
+        except Exception:
+            _resp_data = {}
+        return JSONResponse(content=_resp_data, status_code=resp.status_code)
 
     raise HTTPException(status_code=last_status, detail=last_error)
 
@@ -1078,6 +1139,7 @@ async def chat_completions_multi(request: Request):
                     async def upstream_reader():
                         try:
                             async for chunk in p.stream_openai_chunks(r, m):
+                                process_chunk_tokens(chunk)
                                 await queue.put(chunk)
                         except (httpx.TimeoutException, httpx.RemoteProtocolError, httpx.ReadTimeout, httpx.HTTPError) as exc:
                             error_payload = json.dumps(
@@ -1178,6 +1240,11 @@ async def chat_completions_multi(request: Request):
                 normalized = await provider.parse_response(resp, step_model)
             except Exception:
                 normalized = {"error": {"message": "Failed to parse provider response", "type": "provider_error"}}
+            try:
+                global _total_tokens_used
+                _total_tokens_used += extract_usage_tokens(normalized)
+            except Exception:
+                pass
             return JSONResponse(content=normalized, status_code=resp.status_code)
 
     raise HTTPException(status_code=last_status, detail=last_error)
@@ -1229,6 +1296,7 @@ async def admin_state():
         "model_registry": cfg.get("model_registry", {}),
         "models": cfg.get("models", []),
         "logs": list(_recent_logs),
+        "total_tokens_used": _total_tokens_used,
     }
 
 
@@ -1336,6 +1404,18 @@ async def admin_clear_cooldowns():
     _provider_cooldowns.clear()
     _key_cooldowns.clear()
     return {"ok": True}
+
+
+@app.get("/api/admin/token-stats")
+async def admin_token_stats():
+    return {"total_tokens_used": _total_tokens_used}
+
+
+@app.post("/api/admin/reset-tokens")
+async def admin_reset_tokens():
+    global _total_tokens_used
+    _total_tokens_used = 0
+    return {"ok": True, "message": "Token counter direset"}
 
 
 @app.post("/api/admin/sync-all-models")
@@ -1716,6 +1796,16 @@ DASHBOARD_HTML = """<!doctype html>
   </div>
 
   <div class="card">
+    <h2>🪙 Total Token Terpakai</h2>
+    <div class="row">
+      <span class="label">Total Token (seluruh request)</span>
+      <span id="totalTokens" class="badge badge-yellow">-</span>
+      <button class="sec" onclick="resetTokens()">Reset Counter</button>
+    </div>
+    <div class="muted" style="margin-top:6px;">Token dihitung dari field <code>usage.total_tokens</code> atau <code>prompt_tokens + completion_tokens</code> dalam response provider.</div>
+  </div>
+
+  <div class="card">
     <h2>1. Pool Provider API</h2>
     <table id="providersTable"><thead><tr><th>Nama</th><th>Tipe</th><th>Prioritas</th><th>Status</th><th>Kunci</th><th>Aksi</th></tr></thead><tbody></tbody></table>
     <div class="row" style="margin-top:12px;">
@@ -1805,6 +1895,7 @@ async function refresh() {
   document.getElementById('baseUrl').textContent = d.base_url;
   document.getElementById('mpToggle').checked = d.multi_provider_enabled;
   document.getElementById('mpStatus').textContent = d.multi_provider_enabled ? 'AKTIF (failover ON)' : 'NONAKTIF (mode legacy OpenRouter)';
+  document.getElementById('totalTokens').textContent = d.total_tokens_used ?? '-';
 
   const gwt = document.querySelector('#gwTable tbody');
   let customIdx = 0;
@@ -1871,6 +1962,11 @@ async function refresh() {
       <td class="${l.status < 400 ? 'ok' : 'bad'}">${l.status} ${l.note}</td>
       <td>${l.latency_ms} ms</td>
     </tr>`).join('');
+}
+
+async function resetTokens() {
+  await fetch('/api/admin/reset-tokens', { method: 'POST' });
+  refresh();
 }
 
 async function toggleMultiProvider() {
