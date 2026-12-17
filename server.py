@@ -822,8 +822,16 @@ async def chat_completions_legacy(request: Request):
 
             async def stream_gen(r=resp, c=client):
                 try:
-                    async for chunk in r.aiter_bytes():
-                        yield chunk
+                    aiter = r.aiter_bytes().__aiter__()
+                    while True:
+                        try:
+                            chunk = await asyncio.wait_for(aiter.__anext__(), timeout=25.0)
+                            yield chunk
+                        except StopAsyncIteration:
+                            break
+                        except asyncio.TimeoutError:
+                            # SSE keep-alive: baris diawali ':' diabaikan oleh client, tapi tetap keep TCP alive
+                            yield b": keep-alive\n\n"
                 except (httpx.ReadTimeout, httpx.HTTPError) as exc:
                     error_payload = json.dumps(
                         {"error": {"message": f"Upstream read timeout: {str(exc)[:200]}", "type": "upstream_timeout"}}
@@ -841,7 +849,7 @@ async def chat_completions_legacy(request: Request):
             )
 
         try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(connect=30.0, read=300.0, write=30.0, pool=30.0)) as client:
                 resp = await client.post(f"https://openrouter.ai/api/v1/chat/completions", headers=headers, json=body)
         except httpx.HTTPError as exc:
             latency = int((time.perf_counter() - started) * 1000)
@@ -1011,8 +1019,15 @@ async def chat_completions_multi(request: Request):
 
                 async def stream_gen(p=provider, r=resp, c=client, m=step_model):
                     try:
-                        async for chunk in p.stream_openai_chunks(r, m):
-                            yield chunk
+                        aiter = p.stream_openai_chunks(r, m).__aiter__()
+                        while True:
+                            try:
+                                chunk = await asyncio.wait_for(aiter.__anext__(), timeout=25.0)
+                                yield chunk
+                            except StopAsyncIteration:
+                                break
+                            except asyncio.TimeoutError:
+                                yield b": keep-alive\n\n"
                     except (httpx.ReadTimeout, httpx.HTTPError) as exc:
                         error_payload = json.dumps(
                             {"error": {"message": f"Upstream read timeout: {str(exc)[:200]}", "type": "upstream_timeout"}}
@@ -2021,4 +2036,4 @@ async def dashboard():
 
 if __name__ == "__main__":
     cfg = load_config()
-    uvicorn.run(app, host=cfg.get("host", "127.0.0.1"), port=int(cfg.get("port", 38123)), log_level="warning")
+    uvicorn.run(app, host=cfg.get("host", "127.0.0.1"), port=int(cfg.get("port", 38123)), log_level="warning", timeout_keep_alive=600)
